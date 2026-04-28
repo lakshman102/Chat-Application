@@ -1,0 +1,887 @@
+openapi: 3.1.0
+info:
+  # Do not change the title, if the title changes, the import paths will be broken
+  title: Api
+  version: 0.1.0
+  description: API specification for Chatter — a realtime chat app
+servers:
+  - url: /api
+    description: Base API path
+tags:
+  - name: health
+    description: Health operations
+  - name: Auth
+    description: Browser and mobile authentication endpoints.
+  - name: Storage
+    description: Object storage upload + serving.
+  - name: Me
+    description: Current authenticated user's profile.
+  - name: Contacts
+    description: Contact list management (add by phone number).
+  - name: Conversations
+    description: Direct message conversations between two users.
+  - name: Messages
+    description: Send and read messages within a conversation.
+  - name: Blocks
+    description: Block / unblock other users.
+  - name: Summary
+    description: Aggregated dashboard data for the inbox UI.
+paths:
+  /healthz:
+    get:
+      operationId: healthCheck
+      tags: [health]
+      summary: Health check
+      description: Returns server health status
+      responses:
+        "200":
+          description: Healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+
+  /auth/user:
+    get:
+      tags: [Auth]
+      operationId: getCurrentAuthUser
+      summary: Get the currently authenticated user
+      parameters:
+        - $ref: '#/components/parameters/AuthorizationSessionHeader'
+        - $ref: '#/components/parameters/SessionCookie'
+      responses:
+        '200':
+          description: Auth status resolved successfully.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthUserEnvelope'
+  /login:
+    get:
+      tags: [Auth]
+      operationId: beginBrowserLogin
+      summary: Start the browser OIDC login flow
+      parameters:
+        - name: returnTo
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '302':
+          description: Redirect to the OIDC authorization endpoint.
+  /callback:
+    get:
+      tags: [Auth]
+      operationId: handleBrowserLoginCallback
+      summary: Complete the browser OIDC login flow
+      parameters:
+        - name: code
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: iss
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uri
+      responses:
+        '302':
+          description: Redirect to the returnTo path on success.
+  /logout:
+    get:
+      tags: [Auth]
+      operationId: logoutBrowserSession
+      summary: Clear the session and begin OIDC logout
+      parameters:
+        - $ref: '#/components/parameters/AuthorizationSessionHeader'
+        - $ref: '#/components/parameters/SessionCookie'
+      responses:
+        '302':
+          description: Redirect to the OIDC provider logout URL.
+  /mobile-auth/token-exchange:
+    post:
+      tags: [Auth]
+      operationId: exchangeMobileAuthorizationCode
+      summary: Exchange a mobile OIDC code for a session token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MobileTokenExchangeRequest'
+      responses:
+        '200':
+          description: Session created successfully.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MobileTokenExchangeSuccess'
+        '400':
+          description: Missing or invalid required fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: Token did not contain usable claims.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '500':
+          description: Token exchange failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /mobile-auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logoutMobileSession
+      summary: Delete a mobile session token
+      parameters:
+        - $ref: '#/components/parameters/AuthorizationSessionHeader'
+      responses:
+        '200':
+          description: Logout processed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LogoutSuccess'
+
+  /storage/uploads/request-url:
+    post:
+      tags: [Storage]
+      operationId: requestUploadUrl
+      summary: Get a presigned PUT URL for uploading an object to storage.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestUploadUrlBody'
+      responses:
+        '200':
+          description: Presigned URL issued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestUploadUrlResponse'
+
+  /me:
+    get:
+      tags: [Me]
+      operationId: getMe
+      summary: Get the full profile of the authenticated user.
+      responses:
+        '200':
+          description: Profile.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Account is blocked by moderation policy.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+    patch:
+      tags: [Me]
+      operationId: updateMe
+      summary: Update the authenticated user's profile.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMeBody'
+      responses:
+        '200':
+          description: Updated profile.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+        '400':
+          description: Invalid input.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /contacts:
+    get:
+      tags: [Contacts]
+      operationId: listContacts
+      summary: List all saved contacts for the authenticated user.
+      responses:
+        '200':
+          description: Contact list.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Contact'
+    post:
+      tags: [Contacts]
+      operationId: addContact
+      summary: Add a contact by phone number.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddContactBody'
+      responses:
+        '201':
+          description: Contact added.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Contact'
+        '404':
+          description: No user with that phone number.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '400':
+          description: Invalid input.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /contacts/{id}:
+    delete:
+      tags: [Contacts]
+      operationId: deleteContact
+      summary: Remove a contact.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '204':
+          description: Removed.
+        '404':
+          description: Not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /conversations:
+    get:
+      tags: [Conversations]
+      operationId: listConversations
+      summary: List all conversations for the authenticated user with a last message preview.
+      responses:
+        '200':
+          description: Inbox.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ConversationListItem'
+    post:
+      tags: [Conversations]
+      operationId: openConversation
+      summary: Open (or create) a 1-to-1 conversation with another user.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OpenConversationBody'
+      responses:
+        '200':
+          description: Conversation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Conversation'
+        '403':
+          description: You or the other user have blocked the other.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Other user not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /conversations/{id}:
+    get:
+      tags: [Conversations]
+      operationId: getConversation
+      summary: Get a single conversation with the other participant's profile.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Conversation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Conversation'
+        '404':
+          description: Not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /conversations/{id}/messages:
+    get:
+      tags: [Messages]
+      operationId: listMessages
+      summary: List messages in a conversation, oldest first.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Messages.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Message'
+    post:
+      tags: [Messages]
+      operationId: sendMessage
+      summary: Send a message to a conversation.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SendMessageBody'
+      responses:
+        '201':
+          description: Message sent.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '403':
+          description: Blocked or auto-blocked by moderation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModerationErrorEnvelope'
+
+  /conversations/{id}/read:
+    post:
+      tags: [Messages]
+      operationId: markConversationRead
+      summary: Mark all messages in this conversation as read by the current user.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Read receipt updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadReceiptResponse'
+
+  /blocks:
+    get:
+      tags: [Blocks]
+      operationId: listBlocks
+      summary: List users the authenticated user has blocked.
+      responses:
+        '200':
+          description: Blocks.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BlockedUser'
+    post:
+      tags: [Blocks]
+      operationId: blockUser
+      summary: Block another user.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BlockUserBody'
+      responses:
+        '201':
+          description: Blocked.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BlockedUser'
+  /blocks/{userId}:
+    delete:
+      tags: [Blocks]
+      operationId: unblockUser
+      summary: Unblock a user.
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Unblocked.
+
+  /summary:
+    get:
+      tags: [Summary]
+      operationId: getInboxSummary
+      summary: Aggregated summary for the inbox header (unread count, contact count, etc.).
+      responses:
+        '200':
+          description: Summary.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InboxSummary'
+
+components:
+  parameters:
+    AuthorizationSessionHeader:
+      name: Authorization
+      in: header
+      required: false
+      description: Opaque session token — `Bearer <sid>`.
+      schema:
+        type: string
+    SessionCookie:
+      name: sid
+      in: cookie
+      required: false
+      description: Browser session cookie.
+      schema:
+        type: string
+  schemas:
+    HealthStatus:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+
+    ModerationErrorEnvelope:
+      type: object
+      required: [error, reason]
+      properties:
+        error:
+          type: string
+        reason:
+          type: string
+          description: Human-readable explanation of why the message was blocked.
+        autoBlocked:
+          type: boolean
+          description: True if this strike caused the user to be auto-blocked from the platform.
+        strikeCount:
+          type: integer
+          description: Current strike count.
+
+    AuthUser:
+      type: object
+      required: [id, email, firstName, lastName, profileImageUrl]
+      properties:
+        id:
+          type: string
+        email:
+          type: [string, 'null']
+          format: email
+        firstName:
+          type: [string, 'null']
+        lastName:
+          type: [string, 'null']
+        profileImageUrl:
+          type: [string, 'null']
+    AuthUserEnvelope:
+      type: object
+      required: [user]
+      properties:
+        user:
+          oneOf:
+            - $ref: '#/components/schemas/AuthUser'
+            - type: 'null'
+    MobileTokenExchangeRequest:
+      type: object
+      required: [code, code_verifier, redirect_uri, state]
+      properties:
+        code:
+          type: string
+          minLength: 1
+        code_verifier:
+          type: string
+          minLength: 1
+        redirect_uri:
+          type: string
+          minLength: 1
+          format: uri
+        state:
+          type: string
+          minLength: 1
+        nonce:
+          type: string
+          minLength: 1
+    MobileTokenExchangeSuccess:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+    LogoutSuccess:
+      type: object
+      required: [success]
+      properties:
+        success:
+          type: boolean
+          const: true
+
+    RequestUploadUrlBody:
+      type: object
+      required: [name, size, contentType]
+      properties:
+        name:
+          type: string
+          minLength: 1
+        size:
+          type: integer
+          minimum: 1
+        contentType:
+          type: string
+          minLength: 1
+    RequestUploadUrlResponse:
+      type: object
+      required: [uploadURL, objectPath]
+      properties:
+        uploadURL:
+          type: string
+        objectPath:
+          type: string
+
+    UserProfile:
+      type: object
+      required:
+        - id
+        - displayName
+        - email
+        - phoneNumber
+        - profileImageUrl
+        - statusMessage
+        - lastSeenAt
+        - createdAt
+        - isBlocked
+        - strikeCount
+      properties:
+        id:
+          type: string
+        displayName:
+          type: string
+        email:
+          type: [string, 'null']
+        phoneNumber:
+          type: [string, 'null']
+        profileImageUrl:
+          type: [string, 'null']
+        statusMessage:
+          type: [string, 'null']
+        lastSeenAt:
+          type: [string, 'null']
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        isBlocked:
+          type: boolean
+        strikeCount:
+          type: integer
+    UpdateMeBody:
+      type: object
+      properties:
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 60
+        statusMessage:
+          type: [string, 'null']
+        phoneNumber:
+          type: [string, 'null']
+        profileImageObjectPath:
+          type: [string, 'null']
+          description: Object path returned from the upload endpoint, e.g. /objects/uploads/<id>.
+
+    ContactProfile:
+      type: object
+      required:
+        - id
+        - displayName
+        - phoneNumber
+        - profileImageUrl
+        - statusMessage
+        - lastSeenAt
+      properties:
+        id:
+          type: string
+        displayName:
+          type: string
+        phoneNumber:
+          type: [string, 'null']
+        profileImageUrl:
+          type: [string, 'null']
+        statusMessage:
+          type: [string, 'null']
+        lastSeenAt:
+          type: [string, 'null']
+          format: date-time
+    Contact:
+      type: object
+      required:
+        - id
+        - savedName
+        - createdAt
+        - user
+      properties:
+        id:
+          type: integer
+        savedName:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        user:
+          $ref: '#/components/schemas/ContactProfile'
+    AddContactBody:
+      type: object
+      required: [phoneNumber]
+      properties:
+        phoneNumber:
+          type: string
+          minLength: 4
+          maxLength: 24
+        savedName:
+          type: string
+          minLength: 1
+          maxLength: 60
+
+    Conversation:
+      type: object
+      required:
+        - id
+        - otherUser
+        - createdAt
+        - lastMessageAt
+      properties:
+        id:
+          type: integer
+        otherUser:
+          $ref: '#/components/schemas/ContactProfile'
+        createdAt:
+          type: string
+          format: date-time
+        lastMessageAt:
+          type: [string, 'null']
+          format: date-time
+    ConversationListItem:
+      type: object
+      required:
+        - id
+        - otherUser
+        - createdAt
+        - lastMessageAt
+        - unreadCount
+        - lastMessage
+      properties:
+        id:
+          type: integer
+        otherUser:
+          $ref: '#/components/schemas/ContactProfile'
+        createdAt:
+          type: string
+          format: date-time
+        lastMessageAt:
+          type: [string, 'null']
+          format: date-time
+        unreadCount:
+          type: integer
+        lastMessage:
+          oneOf:
+            - $ref: '#/components/schemas/Message'
+            - type: 'null'
+    OpenConversationBody:
+      type: object
+      required: [userId]
+      properties:
+        userId:
+          type: string
+          minLength: 1
+
+    Message:
+      type: object
+      required:
+        - id
+        - conversationId
+        - senderId
+        - type
+        - text
+        - mediaUrl
+        - mediaName
+        - mediaMimeType
+        - mediaSize
+        - latitude
+        - longitude
+        - locationName
+        - createdAt
+        - readAt
+      properties:
+        id:
+          type: integer
+        conversationId:
+          type: integer
+        senderId:
+          type: string
+        type:
+          type: string
+          enum: [text, image, video, document, location]
+        text:
+          type: [string, 'null']
+        mediaUrl:
+          type: [string, 'null']
+          description: Resolved URL for serving the uploaded file.
+        mediaName:
+          type: [string, 'null']
+        mediaMimeType:
+          type: [string, 'null']
+        mediaSize:
+          type: [integer, 'null']
+        latitude:
+          type: [number, 'null']
+        longitude:
+          type: [number, 'null']
+        locationName:
+          type: [string, 'null']
+        createdAt:
+          type: string
+          format: date-time
+        readAt:
+          type: [string, 'null']
+          format: date-time
+    SendMessageBody:
+      type: object
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [text, image, video, document, location]
+        text:
+          type: [string, 'null']
+        mediaObjectPath:
+          type: [string, 'null']
+          description: Object path returned from the upload endpoint (for media types).
+        mediaName:
+          type: [string, 'null']
+        mediaMimeType:
+          type: [string, 'null']
+        mediaSize:
+          type: [integer, 'null']
+        latitude:
+          type: [number, 'null']
+        longitude:
+          type: [number, 'null']
+        locationName:
+          type: [string, 'null']
+
+    ReadReceiptResponse:
+      type: object
+      required: [updated]
+      properties:
+        updated:
+          type: integer
+
+    BlockedUser:
+      type: object
+      required: [id, blockedUser, createdAt]
+      properties:
+        id:
+          type: integer
+        blockedUser:
+          $ref: '#/components/schemas/ContactProfile'
+        createdAt:
+          type: string
+          format: date-time
+    BlockUserBody:
+      type: object
+      required: [userId]
+      properties:
+        userId:
+          type: string
+          minLength: 1
+
+    InboxSummary:
+      type: object
+      required:
+        - totalUnread
+        - conversationCount
+        - contactCount
+        - blockedCount
+      properties:
+        totalUnread:
+          type: integer
+        conversationCount:
+          type: integer
+        contactCount:
+          type: integer
+        blockedCount:
+          type: integer
